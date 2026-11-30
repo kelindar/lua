@@ -12,19 +12,6 @@ import (
 	lua "github.com/yuin/gopher-lua"
 )
 
-func newTestValue(typ Type) Value {
-	switch typ {
-	case TypeNumber:
-		return Number(1)
-	case TypeString:
-		return String("x")
-	case TypeBool:
-		return Bool(true)
-	default:
-		return Nil{}
-	}
-}
-
 func TestTableConvert(t *testing.T) {
 	expect := newTestMap()
 	input := ValueOf(expect)

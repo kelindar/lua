@@ -3,8 +3,6 @@
 
 package lua
 
-//go:generate go run ./gen/generate_lua.go
-
 import (
 	"errors"
 	"fmt"
@@ -19,8 +17,6 @@ var (
 	errFuncOutput  = errors.New("lua: function return values must be either (error) or (lua.Value, error)")
 	errorInterface = reflect.TypeOf((*error)(nil)).Elem()
 )
-
-var builtin = make(map[reflect.Type]func(any) lua.LGFunction, 8)
 
 // Module represents a loadable module.
 type Module interface {
