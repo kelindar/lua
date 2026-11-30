@@ -30,42 +30,51 @@ type Script struct {
 	conc int                // The concurrency setting for the VM pool
 	pool pool               // The pool of runtimes for concurrent use
 	mods []Module           // The injected modules
-	libs []string           // A non-nil list enables restricted library loading
+	libs libraryList        // A non-nil list enables restricted library loading
 	code *lua.FunctionProto // The precompiled code
 }
 
-// New creates a new script from an io.Reader
+// New creates a script from an io.Reader. By default it opens all built-in
+// libraries and preloads JSON. Use Standard to select a subset.
 func New(name string, source io.Reader, concurrency int, modules ...Module) (*Script, error) {
-	return newWithLibraries(name, source, concurrency, nil, modules)
-}
-
-// NewRestricted creates a script with basic Lua functions, the named libraries,
-// and the supplied modules. Supported libraries are channel, coroutine, json,
-// math, string, and table. An empty list enables none of them.
-// require only loads libraries and modules registered in memory. Pass every
-// module the script needs, including dependencies of script modules.
-func NewRestricted(name string, source io.Reader, concurrency int, libraries []string, modules ...Module) (*Script, error) {
-	for _, name := range libraries {
-		if _, ok := restrictedLibraries[name]; !ok {
-			return nil, fmt.Errorf("lua: unsupported library %q", name)
-		}
-	}
-	return newWithLibraries(name, source, concurrency, append([]string{}, libraries...), modules)
-}
-
-func newWithLibraries(name string, source io.Reader, concurrency int, libraries []string, modules []Module) (*Script, error) {
 	if concurrency <= 0 {
 		concurrency = defaultConcurrency
 	}
 
 	script := &Script{
 		name: name,
-		mods: append([]Module(nil), modules...),
-		libs: libraries,
 		conc: concurrency,
+	}
+	for _, module := range modules {
+		selection, ok := module.(libraryList)
+		if !ok {
+			script.mods = append(script.mods, module)
+			continue
+		}
+		for _, name := range selection {
+			if _, ok := restrictedLibraries[name]; !ok {
+				return nil, fmt.Errorf("lua: unsupported library %q", name)
+			}
+		}
+		if script.libs == nil {
+			script.libs = libraryList{}
+		}
+		script.libs = append(script.libs, selection...)
 	}
 	return script, script.Update(source)
 }
+
+// Standard selects which built-in libraries a script can use. The available
+// names are channel, coroutine, json, math, string, and table. Standard() opens
+// none of them. Multiple selections are combined.
+// Basic Lua functions remain available. The script can only require libraries
+// and modules registered in memory. Pass each custom module explicitly,
+// including dependencies of Lua modules.
+func Standard(names ...string) Module {
+	return append(libraryList{}, names...)
+}
+
+type libraryList []string
 
 // FromReader reads a script fron an io.Reader
 func FromReader(name string, r io.Reader, modules ...Module) (*Script, error) {
@@ -140,7 +149,11 @@ func (s *Script) compile(r io.Reader) (*lua.FunctionProto, error) {
 
 // LoadModules loads in the prerequisite modules
 func (s *Script) loadModules(runtime *lua.LState, restricted bool) error {
-	if !restricted {
+	if restricted {
+		if err := s.libs.inject(runtime, true); err != nil {
+			return err
+		}
+	} else {
 		runtime.PreloadModule("json", json.Loader)
 	}
 	for _, m := range s.mods {
@@ -180,7 +193,7 @@ func newVM(s *Script, code *lua.FunctionProto) (*vm, error) {
 	restricted := s.libs != nil
 	l := newState(restricted)
 	if restricted {
-		openRestricted(l, s.libs)
+		openRestricted(l)
 	}
 
 	if err := s.loadModules(l, restricted); err != nil {
@@ -248,13 +261,16 @@ var restrictedLibraries = map[string]lua.LGFunction{
 	"table":     lua.OpenTable,
 }
 
-func openRestricted(l *lua.LState, libraries []string) {
+func openRestricted(l *lua.LState) {
 	for _, open := range []lua.LGFunction{lua.OpenPackage, lua.OpenBase} {
 		l.CallByParam(lua.P{Fn: l.NewFunction(open)}, lua.LString(""))
 	}
 	for _, name := range []string{"dofile", "loadfile", "module", "print", "_printregs", "collectgarbage"} {
 		l.SetGlobal(name, lua.LNil)
 	}
+}
+
+func (libraries libraryList) inject(l *lua.LState, _ bool) error {
 	for _, name := range libraries {
 		if name == "json" {
 			l.PreloadModule(name, json.Loader)
@@ -262,6 +278,7 @@ func openRestricted(l *lua.LState, libraries []string) {
 		}
 		l.CallByParam(lua.P{Fn: l.NewFunction(restrictedLibraries[name])}, lua.LString(name))
 	}
+	return nil
 }
 
 func preloadOnly(l *lua.LState) {

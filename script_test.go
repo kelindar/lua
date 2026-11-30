@@ -18,7 +18,7 @@ func TestRestrictedLibraries(t *testing.T) {
 	t.Run("allowlist survives reload", func(t *testing.T) {
 		module := &NativeModule{Name: "host"}
 		require.NoError(t, module.Register("value", func() (Number, error) { return 7, nil }))
-		libraries := []string{"math", "json"}
+		libraries := []string{"math"}
 		const source = `
 			assert(os == nil and io == nil and debug == nil and package == nil)
 			assert(dofile == nil and loadfile == nil and string == nil)
@@ -29,9 +29,10 @@ func TestRestrictedLibraries(t *testing.T) {
 			local json = require("json")
 			function main() return math.abs(-host.value()) + json.decode("2") end
 		`
-		s, err := NewRestricted("restricted.lua", strings.NewReader(source), 2, libraries, module)
-		require.NoError(t, err)
+		selection := Standard(libraries...)
 		libraries[0] = "string"
+		s, err := New("restricted.lua", strings.NewReader(source), 2, selection, module, Standard("json"))
+		require.NoError(t, err)
 		require.NoError(t, s.Update(strings.NewReader(source)))
 		require.Error(t, s.Update(strings.NewReader(`require("io")`)))
 		for i := 0; i < 2; i++ {
@@ -42,10 +43,19 @@ func TestRestrictedLibraries(t *testing.T) {
 	})
 
 	t.Run("empty allowlist", func(t *testing.T) {
-		_, err := NewRestricted("restricted.lua", strings.NewReader(`
+		_, err := FromString("restricted.lua", `
 			assert(math == nil and table == nil and coroutine == nil and channel == nil)
 			assert(not pcall(require, "json"))
-		`), 1, nil)
+		`, Standard())
+		assert.NoError(t, err)
+	})
+
+	t.Run("default libraries", func(t *testing.T) {
+		_, err := New("default.lua", strings.NewReader(`
+			assert(math and string and table and coroutine and channel)
+			assert(os and io and debug and package)
+			assert(require("json"))
+		`), 1)
 		assert.NoError(t, err)
 	})
 
@@ -55,14 +65,14 @@ func TestRestrictedLibraries(t *testing.T) {
 		require.NoError(t, err)
 		wrapper := &ScriptModule{Name: "wrapper", Script: script}
 		const source = `local wrapper = require("wrapper")`
-		_, err = NewRestricted("restricted.lua", strings.NewReader(source), 1, nil, wrapper)
+		_, err = New("restricted.lua", strings.NewReader(source), 1, Standard(), wrapper)
 		require.ErrorContains(t, err, "module dep not found")
-		_, err = NewRestricted("restricted.lua", strings.NewReader(source), 1, nil, wrapper, dep)
+		_, err = New("restricted.lua", strings.NewReader(source), 1, Standard(), wrapper, dep)
 		assert.NoError(t, err)
 	})
 
 	t.Run("unsupported library", func(t *testing.T) {
-		_, err := NewRestricted("restricted.lua", strings.NewReader(""), 1, []string{"io"})
+		_, err := New("restricted.lua", strings.NewReader(""), 1, Standard("io"))
 		assert.ErrorContains(t, err, `unsupported library "io"`)
 	})
 }
