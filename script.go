@@ -4,13 +4,12 @@
 package lua
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"runtime"
+	"strings"
 	"sync"
 
 	"github.com/kelindar/lua/json"
@@ -82,7 +81,7 @@ func FromReader(name string, r io.Reader, modules ...Module) (*Script, error) {
 
 // FromString reads a script fron a string
 func FromString(name, code string, modules ...Module) (*Script, error) {
-	return New(name, bytes.NewBufferString(code), 0, modules...)
+	return New(name, strings.NewReader(code), 0, modules...)
 }
 
 // Name returns the name of the script
@@ -136,8 +135,7 @@ func (s *Script) Update(r io.Reader) error {
 
 // Compile compiles a script into a function that can be shared.
 func (s *Script) compile(r io.Reader) (*lua.FunctionProto, error) {
-	reader := bufio.NewReader(r)
-	chunk, err := parse.Parse(reader, s.name)
+	chunk, err := parse.Parse(r, s.name)
 	if err != nil {
 		return nil, err
 	}

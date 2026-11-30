@@ -217,6 +217,18 @@ func lvalueOf(exec *lua.LState, value any) lua.LValue {
 	switch x := value.(type) {
 	case Value:
 		return x.lvalue(exec)
+	case map[string]any:
+		table := exec.CreateTable(0, len(x)+4)
+		for key, item := range x {
+			table.RawSetString(key, ValueOf(item).lvalue(exec))
+		}
+		return table
+	case []any:
+		table := exec.CreateTable(len(x)+4, 0)
+		for _, item := range x {
+			table.Append(ValueOf(item).lvalue(exec))
+		}
+		return table
 	default:
 		switch val := reflect.ValueOf(value); val.Kind() {
 		case reflect.Map, reflect.Slice:

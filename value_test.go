@@ -105,6 +105,7 @@ func TestScalarSlices(t *testing.T) {
 		"numbers":  {input: []int{1, 2, 3}, want: []lua.LValue{lua.LNumber(1), lua.LNumber(2), lua.LNumber(3)}},
 		"booleans": {input: []bool{true, false, true}, want: []lua.LValue{lua.LTrue, lua.LFalse, lua.LTrue}},
 		"strings":  {input: []string{"aj", "roman", "abdo"}, want: []lua.LValue{lua.LString("aj"), lua.LString("roman"), lua.LString("abdo")}},
+		"mixed":    {input: []any{1, nil, "hello", true}, want: []lua.LValue{lua.LNumber(1), lua.LString("hello"), lua.LTrue}},
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -125,11 +126,13 @@ func TestMap(t *testing.T) {
 		"string":  "aj",
 		"numbers": []float64{1, 2, 3},
 		"bool":    true,
+		"nil":     nil,
 	}
 	l := lua.NewState()
 	val := lvalueOf(l, mp)
 	tbl, ok := val.(*lua.LTable)
-	assert.True(t, ok)
+	require.True(t, ok)
+	assert.Equal(t, lua.LNil, tbl.RawGetString("nil"))
 	tbl.ForEach(func(key, val lua.LValue) {
 		switch key {
 		case lua.LString("string"):
