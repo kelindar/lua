@@ -51,7 +51,7 @@ func apiEncode(state *lua.LState) int {
 	data, err := Encode(value)
 	if err != nil {
 		state.Push(lua.LNil)
-		state.RaiseError(err.Error())
+		state.RaiseError("%s", err.Error())
 		return 1
 	}
 	state.Push(lua.LString(string(data)))

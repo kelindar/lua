@@ -1,0 +1,39 @@
+package lua
+
+import (
+	"reflect"
+
+	lua "github.com/yuin/gopher-lua"
+)
+
+{{range .}}
+func init() {
+	typ := reflect.TypeOf((*func({{.In}}) error)(nil)).Elem()
+	builtin[typ] = func(v any) lua.LGFunction {
+		f := v.(func({{.In}}) error)
+		return func(state *lua.LState) int {
+			if err := f({{.In}}(state.Check{{.In}}(1))); err != nil {
+				state.RaiseError("%s", err.Error())
+			}
+			return 0
+		}
+	}
+}
+
+func init() {
+	typ := reflect.TypeOf((*func() ({{.In}}, error))(nil)).Elem()
+	builtin[typ] = func(v any) lua.LGFunction {
+		f := v.(func() ({{.In}}, error))
+		return func(state *lua.LState) int {
+			v, err := f()
+			if err != nil {
+				state.RaiseError("%s", err.Error())
+				return 0
+			}
+
+			state.Push(lua.L{{.In}}(v))
+			return 1
+		}
+	}
+}
+{{end}}

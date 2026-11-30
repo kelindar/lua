@@ -30,18 +30,38 @@ type Script struct {
 	conc int                // The concurrency setting for the VM pool
 	pool pool               // The pool of runtimes for concurrent use
 	mods []Module           // The injected modules
+	libs []string           // A non-nil list enables restricted library loading
 	code *lua.FunctionProto // The precompiled code
 }
 
 // New creates a new script from an io.Reader
 func New(name string, source io.Reader, concurrency int, modules ...Module) (*Script, error) {
+	return newWithLibraries(name, source, concurrency, nil, modules)
+}
+
+// NewRestricted creates a script with basic Lua functions, the named libraries,
+// and the supplied modules. Supported libraries are channel, coroutine, json,
+// math, string, and table. An empty list enables none of them.
+// require only loads libraries and modules registered in memory. Pass every
+// module the script needs, including dependencies of script modules.
+func NewRestricted(name string, source io.Reader, concurrency int, libraries []string, modules ...Module) (*Script, error) {
+	for _, name := range libraries {
+		if _, ok := restrictedLibraries[name]; !ok {
+			return nil, fmt.Errorf("lua: unsupported library %q", name)
+		}
+	}
+	return newWithLibraries(name, source, concurrency, append([]string{}, libraries...), modules)
+}
+
+func newWithLibraries(name string, source io.Reader, concurrency int, libraries []string, modules []Module) (*Script, error) {
 	if concurrency <= 0 {
 		concurrency = defaultConcurrency
 	}
 
 	script := &Script{
 		name: name,
-		mods: modules,
+		mods: append([]Module(nil), modules...),
+		libs: libraries,
 		conc: concurrency,
 	}
 	return script, script.Update(source)
@@ -76,6 +96,9 @@ func (s *Script) Run(ctx context.Context, args ...any) (Value, error) {
 
 	// Acquire and release the pool of VMs, given our read lock we can still
 	// enter here concurrently so the pool must also be thread-safe.
+	if s.pool == nil {
+		return nil, errInvalidScript
+	}
 	vm := s.pool.Acquire()
 	defer s.pool.Release(vm)
 
@@ -84,7 +107,7 @@ func (s *Script) Run(ctx context.Context, args ...any) (Value, error) {
 }
 
 // Update updates the content of the script.
-func (s *Script) Update(r io.Reader) (err error) {
+func (s *Script) Update(r io.Reader) error {
 	code, err := s.compile(r)
 	if err != nil {
 		return err
@@ -94,10 +117,13 @@ func (s *Script) Update(r io.Reader) (err error) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
 
-	// Create a new pool of VMs
+	pool, err := newPool(s, code)
+	if err != nil {
+		return err
+	}
 	s.code = code
-	s.pool, err = newPool(s, s.conc)
-	return
+	s.pool = pool
+	return nil
 }
 
 // Compile compiles a script into a function that can be shared.
@@ -113,10 +139,12 @@ func (s *Script) compile(r io.Reader) (*lua.FunctionProto, error) {
 }
 
 // LoadModules loads in the prerequisite modules
-func (s *Script) loadModules(runtime *lua.LState) error {
-	runtime.PreloadModule("json", json.Loader)
+func (s *Script) loadModules(runtime *lua.LState, restricted bool) error {
+	if !restricted {
+		runtime.PreloadModule("json", json.Loader)
+	}
 	for _, m := range s.mods {
-		if err := m.inject(runtime); err != nil {
+		if err := m.inject(runtime, restricted); err != nil {
 			return err
 		}
 	}
@@ -143,40 +171,34 @@ func findFunction(runtime *lua.LState, name string) (*lua.LFunction, error) {
 
 // VM represents a single VM which can only be ran serially.
 type vm struct {
-	argn int            // The number of arguments
-	exec *lua.LState    // The pool of runtimes for concurrent use
-	main *lua.LFunction // The main function
+	exec *lua.LState
+	main *lua.LFunction
 }
 
 // newVM creates a new VM for a script
-func newVM(s *Script) (*vm, error) {
-	l := newState()
-	v := &vm{
-		exec: l,
-		argn: 0,
-		main: nil,
+func newVM(s *Script, code *lua.FunctionProto) (*vm, error) {
+	restricted := s.libs != nil
+	l := newState(restricted)
+	if restricted {
+		openRestricted(l, s.libs)
 	}
 
-	// Push the function to the runtime
-	codeFn := v.exec.NewFunctionFromProto(s.code)
-	v.exec.Push(codeFn)
+	if err := s.loadModules(l, restricted); err != nil {
+		l.Close()
+		return nil, err
+	}
+	if restricted {
+		preloadOnly(l)
+	}
 
-	// Inject the modules
-	if err := s.loadModules(v.exec); err != nil {
+	l.Push(l.NewFunctionFromProto(code))
+	if err := l.PCall(0, 0, nil); err != nil {
+		l.Close()
 		return nil, err
 	}
 
-	// Initialize by calling the script
-	if err := v.exec.PCall(0, lua.MultRet, nil); err != nil {
-		return nil, err
-	}
-
-	// If we have a main function, set it
-	if mainFn, err := findFunction(v.exec, "main"); err == nil {
-		v.argn = int(mainFn.Proto.NumParameters)
-		v.main = mainFn
-	}
-	return v, nil
+	main, _ := findFunction(l, "main")
+	return &vm{exec: l, main: main}, nil
 }
 
 // Run runs the main function of the script with arguments.
@@ -188,6 +210,7 @@ func (v *vm) Run(ctx context.Context, args []any) (Value, error) {
 	// Push the arguments into the state
 	exec := v.exec
 	exec.SetContext(ctx)
+	defer exec.RemoveContext()
 	exec.Push(v.main)
 	for _, arg := range args {
 		exec.Push(lvalueOf(exec, arg))
@@ -205,14 +228,55 @@ func (v *vm) Run(ctx context.Context, args []any) (Value, error) {
 }
 
 // newState creates a new LUA state
-func newState() *lua.LState {
+func newState(restricted bool) *lua.LState {
 	return lua.NewState(lua.Options{
+		SkipOpenLibs:        restricted,
 		RegistrySize:        1024 * 4,   // this is the initial size of the registry
 		RegistryMaxSize:     1024 * 128, // this is the maximum size that the registry can grow to. If set to `0` (the default) then the registry will not auto grow
 		RegistryGrowStep:    32,         // this is how much to step up the registry by each time it runs out of space. The default is `32`.
 		CallStackSize:       64,         // this is the maximum callstack size of this LState
 		MinimizeStackMemory: true,       // Defaults to `false` if not specified. If set, the callstack will auto grow and shrink as needed up to a max of `CallStackSize`. If not set, the callstack will be fixed at `CallStackSize`.
 	})
+}
+
+var restrictedLibraries = map[string]lua.LGFunction{
+	"channel":   lua.OpenChannel,
+	"coroutine": lua.OpenCoroutine,
+	"json":      json.Loader,
+	"math":      lua.OpenMath,
+	"string":    lua.OpenString,
+	"table":     lua.OpenTable,
+}
+
+func openRestricted(l *lua.LState, libraries []string) {
+	for _, open := range []lua.LGFunction{lua.OpenPackage, lua.OpenBase} {
+		l.CallByParam(lua.P{Fn: l.NewFunction(open)}, lua.LString(""))
+	}
+	for _, name := range []string{"dofile", "loadfile", "module", "print", "_printregs", "collectgarbage"} {
+		l.SetGlobal(name, lua.LNil)
+	}
+	for _, name := range libraries {
+		if name == "json" {
+			l.PreloadModule(name, json.Loader)
+			continue
+		}
+		l.CallByParam(lua.P{Fn: l.NewFunction(restrictedLibraries[name])}, lua.LString(name))
+	}
+}
+
+func preloadOnly(l *lua.LState) {
+	// The default preload searcher reads the global package table. Capture the
+	// table of registered loaders so require can work without exposing package.
+	preload := l.GetField(l.GetGlobal("package"), "preload").(*lua.LTable)
+	loaders := l.NewTable()
+	loaders.RawSetInt(1, l.NewFunction(func(l *lua.LState) int {
+		l.Push(preload.RawGetString(l.CheckString(1)))
+		return 1
+	}))
+	registry := l.Get(lua.RegistryIndex)
+	l.SetField(registry, "_LOADERS", loaders)
+	l.SetField(l.GetField(registry, "_LOADED"), "package", lua.LNil)
+	l.SetGlobal("package", lua.LNil)
 }
 
 // --------------------------------------------------------------------
@@ -226,11 +290,14 @@ var defaultConcurrency = int(math.Min(
 type pool chan *vm
 
 // newPool creates a new pool of runtimes.
-func newPool(s *Script, concurrency int) (pool, error) {
-	pool := make(pool, concurrency)
-	for i := 0; i < concurrency; i++ {
-		vm, err := newVM(s)
+func newPool(s *Script, code *lua.FunctionProto) (pool, error) {
+	pool := make(pool, s.conc)
+	for i := 0; i < s.conc; i++ {
+		vm, err := newVM(s, code)
 		if err != nil {
+			for len(pool) > 0 {
+				(<-pool).exec.Close()
+			}
 			return nil, err
 		}
 

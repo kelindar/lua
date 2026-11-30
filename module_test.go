@@ -125,7 +125,7 @@ func Test_Sum(t *testing.T) {
 }
 
 func Test_JoinMap(t *testing.T) {
-	s, err := newScript("fixtures/joinMap.lua")
+	s, err := newScript("fixtures/joinmap.lua")
 	assert.NoError(t, err)
 
 	out, err := s.Run(context.Background(), map[string]any{
@@ -138,7 +138,7 @@ func Test_JoinMap(t *testing.T) {
 	assert.Contains(t, string(out.(String)), "B: oranges")
 }
 
-func Test_NotAFunc(t *testing.T) {
+func TestNonFunction(t *testing.T) {
 	m := &NativeModule{
 		Name:    "test",
 		Version: "1.0.0",

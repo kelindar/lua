@@ -8,14 +8,13 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-//go:generate genny -in=$GOFILE -out=../z_unary_test.go gen "TIn=String,Number,Bool"
-
-func Test_In_TIn(t *testing.T) {
+{{range .}}
+func Test_In_{{.In}}(t *testing.T) {
 	m := &NativeModule{Name: "test"}
-	m.Register("test1", func(v TIn) error {
+	m.Register("test1", func(v {{.In}}) error {
 		return nil
 	})
-	m.Register("test2", func(v TIn) error {
+	m.Register("test2", func(v {{.In}}) error {
 		return errors.New("boom")
 	})
 
@@ -27,7 +26,7 @@ func Test_In_TIn(t *testing.T) {
 		end`, m)
 		assert.NotNil(t, s)
 		assert.NoError(t, err)
-		_, err = s.Run(context.Background(), newTestValue(TypeTIn).(TIn))
+		_, err = s.Run(context.Background(), newTestValue(Type{{.In}}).({{.In}}))
 		assert.NoError(t, err)
 	}
 
@@ -39,18 +38,18 @@ func Test_In_TIn(t *testing.T) {
 		end`, m)
 		assert.NotNil(t, s)
 		assert.NoError(t, err)
-		_, err = s.Run(context.Background(), newTestValue(TypeTIn).(TIn))
+		_, err = s.Run(context.Background(), newTestValue(Type{{.In}}).({{.In}}))
 		assert.Error(t, err)
 	}
 }
 
-func Test_Out_TIn(t *testing.T) {
+func Test_Out_{{.In}}(t *testing.T) {
 	m := &NativeModule{Name: "test"}
-	m.Register("test1", func() (TIn, error) {
-		return newTestValue(TypeTIn).(TIn), nil
+	m.Register("test1", func() ({{.In}}, error) {
+		return newTestValue(Type{{.In}}).({{.In}}), nil
 	})
-	m.Register("test2", func() (TIn, error) {
-		return newTestValue(TypeTIn).(TIn), errors.New("boom")
+	m.Register("test2", func() ({{.In}}, error) {
+		return newTestValue(Type{{.In}}).({{.In}}), errors.New("boom")
 	})
 
 	{ // Happy path
@@ -77,3 +76,4 @@ func Test_Out_TIn(t *testing.T) {
 		assert.Error(t, err)
 	}
 }
+{{end}}

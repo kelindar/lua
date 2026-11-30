@@ -3,6 +3,8 @@
 
 package lua
 
+//go:generate go run ./gen/generate_lua.go
+
 import (
 	"errors"
 	"fmt"
@@ -22,7 +24,7 @@ var builtin = make(map[reflect.Type]func(any) lua.LGFunction, 8)
 
 // Module represents a loadable module.
 type Module interface {
-	inject(state *lua.LState) error
+	inject(state *lua.LState, restricted bool) error
 }
 
 // --------------------------------------------------------------------
@@ -35,11 +37,13 @@ type ScriptModule struct {
 }
 
 // Inject loads the module into the state
-func (m *ScriptModule) inject(runtime *lua.LState) error {
+func (m *ScriptModule) inject(runtime *lua.LState, restricted bool) error {
 
 	// Inject the prerequisite modules of the module
-	if err := m.Script.loadModules(runtime); err != nil {
-		return err
+	if !restricted {
+		if err := m.Script.loadModules(runtime, false); err != nil {
+			return err
+		}
 	}
 
 	// Push the function to the runtime
@@ -95,12 +99,12 @@ func (g *fngen) generate() lua.LGFunction {
 		switch len(out) {
 		case 1:
 			if err := out[0]; !err.IsNil() {
-				state.RaiseError(err.Interface().(error).Error())
+				state.RaiseError("%s", err.Interface().(error).Error())
 			}
 			return 0
 		default:
 			if err := out[1]; !err.IsNil() {
-				state.RaiseError(err.Interface().(error).Error())
+				state.RaiseError("%s", err.Interface().(error).Error())
 				return 0
 			}
 			state.Push(lvalueOf(state, out[0].Interface()))
@@ -136,7 +140,10 @@ func (m *NativeModule) Unregister(name string) {
 }
 
 // Inject loads the module into the state
-func (m *NativeModule) inject(state *lua.LState) error {
+func (m *NativeModule) inject(state *lua.LState, _ bool) error {
+	m.lock.Lock()
+	defer m.lock.Unlock()
+
 	table := make(map[string]lua.LGFunction, len(m.funcs))
 	for name, g := range m.funcs {
 		table[name] = g.generate()

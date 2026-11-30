@@ -8,15 +8,14 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-//go:generate genny -in=$GOFILE -out=../z_binary_test.go gen "TIn=String,Number,Bool TOut=String,Number,Bool"
-
-func Test_TInTOut(t *testing.T) {
+{{range .}}
+func Test_{{.In}}{{.Out}}(t *testing.T) {
 	m := &NativeModule{Name: "test"}
-	m.Register("test1", func(v TIn) (TOut, error) {
-		return newTestValue(TypeTOut).(TOut), nil
+	m.Register("test1", func(v {{.In}}) ({{.Out}}, error) {
+		return newTestValue(Type{{.Out}}).({{.Out}}), nil
 	})
-	m.Register("test2", func(v TIn) (TOut, error) {
-		return newTestValue(TypeTOut).(TOut), errors.New("boom")
+	m.Register("test2", func(v {{.In}}) ({{.Out}}, error) {
+		return newTestValue(Type{{.Out}}).({{.Out}}), errors.New("boom")
 	})
 
 	{ // Happy path
@@ -27,7 +26,7 @@ func Test_TInTOut(t *testing.T) {
 		end`, m)
 		assert.NotNil(t, s)
 		assert.NoError(t, err)
-		_, err = s.Run(context.Background(), newTestValue(TypeTIn).(TIn))
+		_, err = s.Run(context.Background(), newTestValue(Type{{.In}}).({{.In}}))
 		assert.NoError(t, err)
 	}
 
@@ -39,7 +38,8 @@ func Test_TInTOut(t *testing.T) {
 		end`, m)
 		assert.NotNil(t, s)
 		assert.NoError(t, err)
-		_, err = s.Run(context.Background(), newTestValue(TypeTIn).(TIn))
+		_, err = s.Run(context.Background(), newTestValue(Type{{.In}}).({{.In}}))
 		assert.Error(t, err)
 	}
 }
+{{end}}
