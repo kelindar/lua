@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	lua "github.com/yuin/gopher-lua"
 )
 
@@ -109,57 +110,27 @@ func TestArraySlice(t *testing.T) {
 	})
 }
 
-func TestNumbers(t *testing.T) {
-	n := []int{1, 2, 3}
-	l := lua.NewState()
-	val := lvalueOf(l, n)
-	tbl, ok := val.(*lua.LTable)
-	assert.True(t, ok)
-	assert.Equal(t, 3, tbl.Len())
-
-	tbl.ForEach(func(key, val lua.LValue) {
-		assert.Equal(t, key, val)
-	})
-}
-
-func TestBools(t *testing.T) {
-	n := []bool{true, false, true}
-	l := lua.NewState()
-	val := lvalueOf(l, n)
-	tbl, ok := val.(*lua.LTable)
-	assert.True(t, ok)
-	assert.Equal(t, 3, tbl.Len())
-
-	tbl.ForEach(func(key, val lua.LValue) {
-		switch key {
-		case lua.LNumber(1), lua.LNumber(3):
-			assert.Equal(t, lua.LTrue, val)
-		default:
-			assert.Equal(t, lua.LFalse, val)
-		}
-	})
-}
-
-func TestStrings(t *testing.T) {
-	n := []string{"aj", "roman", "abdo"}
-	l := lua.NewState()
-	val := lvalueOf(l, n)
-	tbl, ok := val.(*lua.LTable)
-	assert.True(t, ok)
-	assert.Equal(t, 3, tbl.Len())
-
-	tbl.ForEach(func(key, val lua.LValue) {
-		switch key {
-		case lua.LNumber(1):
-			assert.Equal(t, lua.LString("aj"), val)
-		case lua.LNumber(2):
-			assert.Equal(t, lua.LString("roman"), val)
-		case lua.LNumber(3):
-			assert.Equal(t, lua.LString("abdo"), val)
-		default:
-			assert.Equal(t, lua.LFalse, val)
-		}
-	})
+func TestScalarSlices(t *testing.T) {
+	tests := map[string]struct {
+		input any
+		want  []lua.LValue
+	}{
+		"numbers":  {input: []int{1, 2, 3}, want: []lua.LValue{lua.LNumber(1), lua.LNumber(2), lua.LNumber(3)}},
+		"booleans": {input: []bool{true, false, true}, want: []lua.LValue{lua.LTrue, lua.LFalse, lua.LTrue}},
+		"strings":  {input: []string{"aj", "roman", "abdo"}, want: []lua.LValue{lua.LString("aj"), lua.LString("roman"), lua.LString("abdo")}},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			state := lua.NewState()
+			defer state.Close()
+			table, ok := lvalueOf(state, test.input).(*lua.LTable)
+			require.True(t, ok)
+			assert.Equal(t, len(test.want), table.Len())
+			for i, want := range test.want {
+				assert.Equal(t, want, table.RawGetInt(i+1))
+			}
+		})
+	}
 }
 
 func TestMap(t *testing.T) {

@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"runtime"
 	"sync"
 
@@ -149,12 +148,10 @@ func (s *Script) compile(r io.Reader) (*lua.FunctionProto, error) {
 
 // LoadModules loads in the prerequisite modules
 func (s *Script) loadModules(runtime *lua.LState, restricted bool) error {
-	if restricted {
-		if err := s.libs.inject(runtime, true); err != nil {
-			return err
-		}
-	} else {
+	if !restricted {
 		runtime.PreloadModule("json", json.Loader)
+	} else if err := s.libs.inject(runtime, true); err != nil {
+		return err
 	}
 	for _, m := range s.mods {
 		if err := m.inject(runtime, restricted); err != nil {
@@ -299,9 +296,7 @@ func preloadOnly(l *lua.LState) {
 // --------------------------------------------------------------------
 
 // defaultConcurrency sets the default concurrency for the VM pool
-var defaultConcurrency = int(math.Min(
-	float64(runtime.GOMAXPROCS(-1)), float64(runtime.NumCPU()),
-))
+var defaultConcurrency = min(runtime.GOMAXPROCS(-1), runtime.NumCPU())
 
 // Pool holds a pool of runtimes.
 type pool chan *vm
