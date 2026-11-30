@@ -119,6 +119,20 @@ println(out) // Output: 25
 ```
 
 
+## Restricting modules
+
+By default, scripts open all built-in libraries and preload `json`. Pass `lua.Standard` to select which libraries a script can use.
+
+```go
+s, err := lua.New("calc.lua", strings.NewReader(`
+    function main(n) return math.abs(n) end
+`), 0, lua.Standard("math"))
+```
+
+The available libraries are `channel`, `coroutine`, `json`, `math`, `string`, and `table`. Pass `lua.Standard()` to omit all of them. Basic Lua functions stay available, including `assert`, `pairs`, and `require`. Restricted scripts have no filesystem module loader or built-in `io`, `os`, `debug`, `loadfile`, or `dofile` access.
+
+Pass each native or Lua module the script needs to the constructor, including dependencies of Lua modules. The Go callbacks and values you pass can still expose host capabilities. The allowlist does not limit CPU time or memory.
+
 ## Benchmarks
 
 ```

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func testModule() Module {
@@ -94,38 +95,31 @@ func value(v Value) (Value, error) {
 	return v, nil
 }
 
-func Test_Join(t *testing.T) {
-	s, err := newScript("fixtures/join.lua")
-	assert.NoError(t, err)
+func TestNativeModule(t *testing.T) {
+	tests := map[string]struct {
+		fixture string
+		args    []any
+		want    Value
+	}{
+		"join": {fixture: "fixtures/join.lua", want: String("apples, oranges, watermelons")},
+		"hash": {fixture: "fixtures/hash.lua", args: []any{"abcdef"}, want: Number(4282878506)},
+		"sum":  {fixture: "fixtures/sum.lua", args: []any{2, 3}, want: Number(5)},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			s, err := newScript(test.fixture)
+			require.NoError(t, err)
 
-	out, err := s.Run(context.Background())
-	assert.NoError(t, err)
-	assert.Equal(t, TypeString, out.Type())
-	assert.Equal(t, "apples, oranges, watermelons", string(out.(String)))
-}
-
-func Test_Hash(t *testing.T) {
-	s, err := newScript("fixtures/hash.lua")
-	assert.NoError(t, err)
-
-	out, err := s.Run(context.Background(), "abcdef")
-	assert.NoError(t, err)
-	assert.Equal(t, TypeNumber, out.Type())
-	assert.Equal(t, int64(4282878506), int64(out.(Number)))
-}
-
-func Test_Sum(t *testing.T) {
-	s, err := newScript("fixtures/sum.lua")
-	assert.NoError(t, err)
-
-	out, err := s.Run(context.Background(), 2, 3)
-	assert.NoError(t, err)
-	assert.Equal(t, TypeNumber, out.Type())
-	assert.Equal(t, int64(5), int64(out.(Number)))
+			out, err := s.Run(context.Background(), test.args...)
+			require.NoError(t, err)
+			assert.Equal(t, test.want.Type(), out.Type())
+			assert.Equal(t, test.want, out)
+		})
+	}
 }
 
 func Test_JoinMap(t *testing.T) {
-	s, err := newScript("fixtures/joinMap.lua")
+	s, err := newScript("fixtures/joinmap.lua")
 	assert.NoError(t, err)
 
 	out, err := s.Run(context.Background(), map[string]any{
@@ -138,7 +132,7 @@ func Test_JoinMap(t *testing.T) {
 	assert.Contains(t, string(out.(String)), "B: oranges")
 }
 
-func Test_NotAFunc(t *testing.T) {
+func TestNonFunction(t *testing.T) {
 	m := &NativeModule{
 		Name:    "test",
 		Version: "1.0.0",
@@ -190,24 +184,24 @@ func TestEnrich(t *testing.T) {
 	}, out.(Table).Native())
 }
 
-func TestErrorMessage(t *testing.T) {
-	s, err := newScript("fixtures/error.lua")
-	assert.NoError(t, err)
+func TestModuleErrors(t *testing.T) {
+	tests := map[string]struct {
+		fixture string
+		arg     any
+		want    string
+	}{
+		"string argument": {fixture: "fixtures/error.lua", want: "error with input (roman)"},
+		"table argument":  {fixture: "fixtures/error1.lua", arg: map[string]string{"test1": "default"}, want: "throwing error"},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			s, err := newScript(test.fixture)
+			require.NoError(t, err)
 
-	_, err = s.Run(context.Background(), nil)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "error with input (roman)")
-}
-
-func TestErrorMessage1(t *testing.T) {
-	s, err := newScript("fixtures/error1.lua")
-	assert.NoError(t, err)
-
-	_, err = s.Run(context.Background(), map[string]string{
-		"test1": "default",
-	})
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "throwing error")
+			_, err = s.Run(context.Background(), test.arg)
+			assert.ErrorContains(t, err, test.want)
+		})
+	}
 }
 
 func TestEnrichComplexTable(t *testing.T) {

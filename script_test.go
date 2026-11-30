@@ -7,10 +7,75 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+func TestRestrictedLibraries(t *testing.T) {
+	t.Run("allowlist survives reload", func(t *testing.T) {
+		module := &NativeModule{Name: "host"}
+		require.NoError(t, module.Register("value", func() (Number, error) { return 7, nil }))
+		libraries := []string{"math"}
+		const source = `
+			assert(os == nil and io == nil and debug == nil and package == nil)
+			assert(dofile == nil and loadfile == nil and string == nil)
+			assert(not pcall(require, "string"))
+			assert(not pcall(require, "package"))
+			assert(not pcall(require, "fixtures.module"))
+			local host = require("host")
+			local json = require("json")
+			function main() return math.abs(-host.value()) + json.decode("2") end
+		`
+		selection := Standard(libraries...)
+		libraries[0] = "string"
+		s, err := New("restricted.lua", strings.NewReader(source), 2, selection, module, Standard("json"))
+		require.NoError(t, err)
+		require.NoError(t, s.Update(strings.NewReader(source)))
+		require.Error(t, s.Update(strings.NewReader(`require("io")`)))
+		for i := 0; i < 2; i++ {
+			out, err := s.Run(context.Background())
+			require.NoError(t, err)
+			assert.Equal(t, Number(9), out)
+		}
+	})
+
+	t.Run("empty allowlist", func(t *testing.T) {
+		_, err := FromString("restricted.lua", `
+			assert(math == nil and table == nil and coroutine == nil and channel == nil)
+			assert(not pcall(require, "json"))
+		`, Standard())
+		assert.NoError(t, err)
+	})
+
+	t.Run("default libraries", func(t *testing.T) {
+		_, err := New("default.lua", strings.NewReader(`
+			assert(math and string and table and coroutine and channel)
+			assert(os and io and debug and package)
+			assert(require("json"))
+		`), 1)
+		assert.NoError(t, err)
+	})
+
+	t.Run("explicit script dependencies", func(t *testing.T) {
+		dep := &NativeModule{Name: "dep"}
+		script, err := New("wrapper.lua", strings.NewReader(`return require("dep")`), 1, dep)
+		require.NoError(t, err)
+		wrapper := &ScriptModule{Name: "wrapper", Script: script}
+		const source = `local wrapper = require("wrapper")`
+		_, err = New("restricted.lua", strings.NewReader(source), 1, Standard(), wrapper)
+		require.ErrorContains(t, err, "module dep not found")
+		_, err = New("restricted.lua", strings.NewReader(source), 1, Standard(), wrapper, dep)
+		assert.NoError(t, err)
+	})
+
+	t.Run("unsupported library", func(t *testing.T) {
+		_, err := New("restricted.lua", strings.NewReader(""), 1, Standard("io"))
+		assert.ErrorContains(t, err, `unsupported library "io"`)
+	})
+}
 
 func newScript(file string, mods ...Module) (*Script, error) {
 	f, _ := os.Open(file)

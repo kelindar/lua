@@ -51,7 +51,7 @@ func apiEncode(state *lua.LState) int {
 	data, err := Encode(value)
 	if err != nil {
 		state.Push(lua.LNil)
-		state.RaiseError(err.Error())
+		state.RaiseError("%s", err.Error())
 		return 1
 	}
 	state.Push(lua.LString(string(data)))
@@ -134,12 +134,10 @@ func (j jsonValue) MarshalJSON() (data []byte, err error) {
 	case *lua.LNilType:
 		data = []byte(`null`)
 	case *lua.LUserData:
-		switch {
-		case converted == EmptyArray:
-			data = []byte(`[]`)
-		default:
-			data, err = json.Marshal(converted.Value)
+		if converted == EmptyArray {
+			return []byte(`[]`), nil
 		}
+		data, err = json.Marshal(converted.Value)
 	case lua.LString:
 		data, err = json.Marshal(string(converted))
 	case *lua.LTable:
@@ -157,11 +155,11 @@ func (j jsonValue) MarshalJSON() (data []byte, err error) {
 			arr := make([]jsonValue, 0, converted.Len())
 			expectedKey := lua.LNumber(1)
 			for key != lua.LNil {
-				if key.Type() != lua.LTNumber {
+				switch {
+				case key.Type() != lua.LTNumber:
 					err = errInvalidKeys
 					return
-				}
-				if expectedKey != key {
+				case expectedKey != key:
 					err = errSparseArray
 					return
 				}
